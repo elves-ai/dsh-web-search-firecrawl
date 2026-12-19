@@ -48,7 +48,7 @@ export type Config = ReturnType<typeof Config>
  */
 export function resolveFirecrawlOptions(ctx: Context, config: FirecrawlSettings): FirecrawlSearchProviderOptions {
   const literalApiKey = config.apiKey?.trim() ?? ''
-  const envApiKey = launchEnvironmentOf(ctx).get('FIRECRAWL_API_KEY')?.value ?? ''
+  const envApiKey = launchEnvironmentOf(ctx).get('FIRECRAWL_API_KEY')?.value.trim() ?? ''
   return {
     apiKey: literalApiKey.length > 0 ? literalApiKey : envApiKey,
     baseURL: config.baseURL?.trim() || FIRECRAWL_DEFAULT_BASE_URL,

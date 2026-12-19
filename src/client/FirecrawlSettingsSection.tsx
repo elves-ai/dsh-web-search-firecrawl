@@ -9,10 +9,10 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
-import { Button, Input, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 // Type-only: the plugin manager owns the bundle configuration slot.
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   FIRECRAWL_DEFAULT_BASE_URL,
   FIRECRAWL_DEFAULT_MAX_SNIPPET_CHARS,
@@ -237,7 +237,7 @@ function FirecrawlSettingsForm({ settingsApi }: { settingsApi: FirecrawlSettings
         <div className={`${css.row} ${css.toggleRow}`}>
           <div className={css.rowText}>
             <span className={css.title}>使用 Firecrawl</span>
-            <span className={css.desc}>关闭后切换到原版 DeepSeek 网页搜索，立即生效。</span>
+            <span className={css.desc}>关闭后按模型路由使用 DeepSeek 搜索，非 DeepSeek 模型使用按次计费的 Search API。</span>
           </div>
           <div className={css.control}>
             <Switch

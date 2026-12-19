@@ -10,7 +10,8 @@ The API key is configured in **Plugins → Firecrawl plugin details**, not a sep
 
 ## Requirements
 
-- DeepSeek Harness official packages on the `0.2.1-rc.5` line, Cordis `4.0.5`, Schemastery `3.18.5`, and Node.js `^22.19.0 || >=24.0.0`. The old `0.1.x` configuration API is not supported; see the [upgrade guide](docs/upgrading-0.2.md). Do not mix Harness release lines in one profile; check with `npm ls @deepseek-ai/dsh-web`.
+- Plugin `1.2.0` targets DSH `^0.3.0-rc.1`, tested with official packages `0.3.0-rc.1` through `rc.4`. Requires Node.js `^24.22.3 || >=26.13.1`, Cordis `4.2.x` and host-provided React 19. Development uses `rc.4`; keep DSH packages aligned within a profile.
+- Upgrade DSH first. Keep the `web-search-firecrawl` row, settings and key from `1.1.0`. For DSH `0.2.1-rc.5`, stay on plugin `1.1.0` and see the [older guide](docs/upgrading-0.2.md).
 - A Firecrawl API key. Get one at [firecrawl.dev](https://firecrawl.dev).
 
 ## Install
@@ -29,7 +30,7 @@ dsh plugin --profile web add @elves-ai/dsh-web-search-firecrawl@latest
 pnpm dsh plugin --profile web add @elves-ai/dsh-web-search-firecrawl@latest
 ```
 
-`dsh plugin` forwards to pnpm inside the profile directory and appends the bundle to the profile's layer stack automatically. The bundle patch inserts the `web-search-firecrawl` plugin row and switches the `web` seam row to `searchProvider: firecrawl` (replacing the base bundle's `deepseek-official`), while preserving `fetchProvider: http` for page retrieval.
+`dsh plugin` forwards to pnpm inside the profile directory and appends the bundle automatically. Its patch inserts `web-search-firecrawl` and replaces automatic selection with `searchProvider: firecrawl`, preserving the base `fetchProvider: http`. Restate both fields in a later profile override to select another fetch provider.
 
 After installing, **restart `dsh web`**, then hard-refresh the page (Cmd/Ctrl+Shift+R) so the browser half and its settings page load:
 
@@ -37,9 +38,9 @@ After installing, **restart `dsh web`**, then hard-refresh the page (Cmd/Ctrl+Sh
 dsh web
 ```
 
-Verify: **Plugins → Firecrawl plugin details** should show the configuration form, and asking the agent for a web search should route through Firecrawl. Without a key, a search fails with `WEB_PROVIDER_CONFIGURED_UNAVAILABLE`.
+Verify: set the key under **Plugins → Firecrawl plugin details** and ask the agent to search. Without a key, `searchReady()` returns `false`, allowing DSH to withhold `web_search` for that model request. Direct calls fail with `WEB_PROVIDER_CREDENTIAL_MISSING` without network traffic or switching providers.
 
-To keep DeepSeek search as the default and enable Firecrawl per instance instead, restate the `web` row in your profile's own `cordis.patch.yml` afterwards — the last write wins per row. The base bundle pins `searchProvider: deepseek-official`, so `$DSH_WEB_SEARCH_PROVIDER` selects the provider only when the `web` row sets no `searchProvider`: restate `web` with only its fetch selection (`- id: web` + `config: { fetchProvider: http }`) for env selection, or with `searchProvider: deepseek-official` to pin DeepSeek.
+For native selection, choose **Automatic** under Web search and fetch, or restate the `web` row with `config: { fetchProvider: http }` in the profile's `cordis.patch.yml`. `$DSH_WEB_SEARCH_PROVIDER` only applies when `searchProvider` is unset. The plugin switch only acts when `firecrawl` is selected.
 
 ## Update
 
@@ -71,7 +72,7 @@ dsh plugin --profile web remove @elves-ai/dsh-web-search-firecrawl
 pnpm dsh plugin --profile web remove @elves-ai/dsh-web-search-firecrawl
 ```
 
-`dsh plugin remove` forwards to pnpm inside the profile directory and also removes the package from `dsh.profile.bundles`. Once the bundle layer is gone, the `web` seam row reverts to the base bundle's `deepseek-official` provider. Restart `dsh web` for the removal to take effect in the running process.
+`dsh plugin remove` forwards to pnpm inside the profile directory and removes the package from `dsh.profile.bundles`. Without other overrides DSH resumes automatic selection. If the profile explicitly pins `firecrawl`, switch to Automatic before removal. Restart `dsh web` after CLI removal.
 
 The command removes the package and its mount, but not settings-page values. If you also want to delete the saved API key, clear it on the **Firecrawl** page before uninstalling. If the plugin was installed into another profile, replace `web` with that profile name.
 
@@ -80,9 +81,9 @@ The command removes the package and its mount, but not settings-page values. If 
 Installing the plugin switches the `web` seam's `searchProvider` to `firecrawl`, so Firecrawl replaces the original web search by default. In **Plugins → Firecrawl plugin details**, the **Use Firecrawl** switch at the top selects between the two providers live:
 
 - **On (default)**: Firecrawl `POST /v1/search` is used.
-- **Off**: the registered `firecrawl` provider delegates to the original DeepSeek search implementation, so the model keeps using the shipped DeepSeek search route; DeepSeek's endpoint/model still resolve from the original `web-search-deepseek` settings section.
+- **Off**: the `deepseek-official` and `deepseek-account` model routes use Messages search (`web-search-deepseek`), billed by model tokens and logged as `web/deepseek-search-llm-request`. Other routes and searches outside model requests use the per-search DeepSeek Search API (`web-deepseek-api`), respecting `searchBilling` and `sendOriginalQuestion` (the original user question may be included by default).
 
-The fallback retains the official implementation's account authentication, credential resolution, and `web/deepseek-search-llm-request` Session logging. The switch applies immediately without a restart. Firecrawl credentials and request settings are preserved while off.
+The fallback uses the corresponding official module loaded by Cordis Loader, its live settings and `deepseekAuth`. Custom profiles without that provider cannot fall back on that route; no other billing route is tried. Switching is immediate and preserves Firecrawl credentials and request settings.
 
 ## Configuring the API key
 

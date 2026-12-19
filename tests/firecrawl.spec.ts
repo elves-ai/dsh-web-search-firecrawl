@@ -4,6 +4,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import type z from '@deepseek-ai/schemastery'
 import { redactSecrets } from '@deepseek-ai/dsh-settings'
 import WebRuntime from '@deepseek-ai/dsh-web'
+import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
 import { FirecrawlSearchProvider, FIRECRAWL_PROVIDER_ID } from '../src/index.ts'
 import * as firecrawlPlugin from '../src/index.ts'
 import { mapFirecrawlResponse, mapFirecrawlResult, truncateTo } from '../src/provider.ts'
@@ -100,8 +101,10 @@ describe('Firecrawl result mapping', () => {
 })
 
 describe('FirecrawlSearchProvider availability', () => {
-  it('is unavailable without a key', () => {
-    expect(new FirecrawlSearchProvider({ ...options, apiKey: '' }).available()).toBe(false)
+  it('reports missing credentials through ready rather than a selection failure', async () => {
+    const provider = new FirecrawlSearchProvider({ ...options, apiKey: '  ' })
+    expect(provider.available()).toBe(true)
+    expect(await provider.ready()).toBe(false)
   })
 
   it('is available with a key', () => {
@@ -276,10 +279,10 @@ describe('web-search-firecrawl live configuration', () => {
     const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: [{ url: 'https://a.test', description: 'abcdef' }] }))
     vi.stubGlobal('fetch', fetchMock)
     const { ctx, fiber, update } = await loadedPlugin({ apiKey: 'first-key' })
-    const initial = fiber.config
+    const initial = fiber.effectiveConfig
     await ctx.web.search({ query: 'before' })
     await update({ apiKey: 'next-key', baseURL: 'https://next.test', limit: 4, maxSnippetChars: 3 })
-    expect(fiber.config).toBe(initial)
+    expect(fiber.effectiveConfig).toBe(initial)
     const result = await ctx.web.search({ query: 'after' })
     expect(fetchMock.mock.calls[1]).toEqual(['https://next.test/v1/search', expect.objectContaining({
       headers: expect.objectContaining({ authorization: 'Bearer next-key' }),
@@ -297,14 +300,17 @@ describe('web-search-firecrawl live configuration', () => {
       : jsonResponse({ success: true, data: [] }))
     vi.stubGlobal('fetch', fetchMock)
     const { ctx, fiber, update } = await loadedPlugin({ apiKey: 'firecrawl-key' })
-    const initial = fiber.config
+    await ctx.plugin(DeepSeekAuth)
+    const id = await ctx.loader.create({ name: '@deepseek-ai/dsh-web-search-deepseek' })
+    await ctx.loader.resolve(id).fiber!.await()
+    const initial = fiber.effectiveConfig
     await update({ apiKey: 'firecrawl-key', useFirecrawl: false })
-    await ctx.web.search({ query: 'deepseek' })
+    await ctx.web.search({ query: 'deepseek', llmProvider: 'deepseek-official' })
     expect(fetchMock.mock.calls[0][0]).toBe('https://api.deepseek.com/anthropic/v1/messages')
     await update({ apiKey: 'firecrawl-key', useFirecrawl: true })
     await ctx.web.search({ query: 'firecrawl' })
     expect(fetchMock.mock.calls[1][0]).toBe('https://api.firecrawl.dev/v1/search')
-    expect(fiber.config).toBe(initial)
+    expect(fiber.effectiveConfig).toBe(initial)
   })
 
   it('keeps every editable field volatile and hides the saved key in settings views', () => {
@@ -396,15 +402,19 @@ describe('web-search-firecrawl plugin registration', () => {
     }
   })
 
-  it('is unavailable when neither config nor env supplies a key', async () => {
+  it('withholds search without a key and becomes ready on a live update', async () => {
     const prev = process.env.FIRECRAWL_API_KEY
     delete process.env.FIRECRAWL_API_KEY
     try {
-      const ctx = new Context()
-      await ctx.plugin(WebRuntime, { searchProvider: FIRECRAWL_PROVIDER_ID })
-      await ctx.plugin(firecrawlPlugin, {})
+      const fetchMock = vi.fn()
+      vi.stubGlobal('fetch', fetchMock)
+      const { ctx, update } = await loadedPlugin()
+      expect(await ctx.web.searchReady()).toBe(false)
       await expect(ctx.web.search({ query: 'q' }))
-        .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE' }))
+        .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_CREDENTIAL_MISSING' }))
+      await update({ apiKey: 'new-key' })
+      expect(await ctx.web.searchReady()).toBe(true)
+      expect(fetchMock).not.toHaveBeenCalled()
     } finally {
       if (prev !== undefined) process.env.FIRECRAWL_API_KEY = prev
     }

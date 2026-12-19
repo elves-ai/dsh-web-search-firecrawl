@@ -28,11 +28,11 @@ export {
 export const FIRECRAWL_PROVIDER_ID = 'firecrawl'
 
 /** Attribution header sent on every request. Bump with the package version. */
-const USER_AGENT = 'dsh-web-search-firecrawl/1.1.0'
+const USER_AGENT = 'dsh-web-search-firecrawl/1.2.0'
 
 /** Resolved provider options (the plugin's `apply` supplies env-var and constant defaults). */
 export interface FirecrawlSearchProviderOptions {
-  /** Firecrawl API key. Empty/absent makes the provider unavailable. */
+  /** Firecrawl API key. A blank key makes the provider not ready. */
   apiKey: string
   /** Endpoint base; `/v1/search` is appended. */
   baseURL: string
@@ -104,6 +104,11 @@ export function mapFirecrawlResponse(response: FirecrawlSearchResponse, maxSnipp
 /** The Firecrawl-backed search provider; HTTP redirects fail as `WEB_PROVIDER_ERROR`. */
 export class FirecrawlSearchProvider implements WebSearchProvider {
   readonly id = FIRECRAWL_PROVIDER_ID
+  readonly title = 'Firecrawl'
+  readonly description = {
+    en: 'Uses Firecrawl credits. When switched off, uses the DeepSeek search route for the model.',
+    zh: '使用 Firecrawl 额度。关闭后按模型路由使用 DeepSeek 搜索。',
+  }
 
   /** @param options - Fixed options or a resolver read once at each operation's entry. */
   constructor(private options: FirecrawlSearchProviderOptions | (() => FirecrawlSearchProviderOptions)) {}
@@ -127,10 +132,18 @@ export class FirecrawlSearchProvider implements WebSearchProvider {
     if (options.useFirecrawl === false) {
       return options.fallback?.available() ?? false
     }
-    return options.apiKey.length > 0
-      && isValidBaseUrl(options.baseURL)
+    return isValidBaseUrl(options.baseURL)
       && isPositiveInteger(options.maxSnippetChars)
       && (options.limit === undefined || isPositiveInteger(options.limit))
+  }
+
+  /** DSH treats selection failures as ready, so credential checks belong here. */
+  async ready(llmProvider?: string): Promise<boolean> {
+    const options = this.currentOptions()
+    if (options.useFirecrawl !== false) return options.apiKey.trim().length > 0
+    const fallback = options.fallback
+    if (!fallback?.available()) return false
+    return await fallback.ready?.(llmProvider) ?? true
   }
 
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
@@ -141,6 +154,9 @@ export class FirecrawlSearchProvider implements WebSearchProvider {
         throw new WebError('Firecrawl search is disabled and no fallback web-search provider is configured', 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE')
       }
       return fallback.search(request, signal)
+    }
+    if (!options.apiKey.trim()) {
+      throw new WebError('Configure a Firecrawl API key or FIRECRAWL_API_KEY', 'WEB_PROVIDER_CREDENTIAL_MISSING')
     }
     // A per-request bound wins over the configured default; either may be absent.
     const limit = request.maxResults ?? options.limit

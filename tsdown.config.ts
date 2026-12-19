@@ -9,10 +9,10 @@
  * everything else is inlined. The purity gate rejects any other
  * `@deepseek-ai/*` VALUE import; cross-plugin collaboration goes through
  * cordis services or type-only imports. CSS Modules compile to hashed class
- * maps and inject a `<style data-plugin>` tag at factory execution.
+ * maps and lazy stylesheet metadata owned by the DSH renderer.
  */
 import { readFile } from 'node:fs/promises'
-import { basename, dirname, relative, resolve as resolvePath, sep } from 'node:path'
+import { dirname, relative, resolve as resolvePath, sep } from 'node:path'
 import { builtinModules, createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import type { UserConfig } from 'tsdown'
@@ -32,8 +32,8 @@ const CLIENT_EXTERNALS = [
   'react-dom',
   'react-dom/client',
   '@deepseek-ai/cordis',
-  '@deepseek-ai/dsh-client-ui-slots',
-  '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-slots/client',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
 ]
 
 /** Wire/type layers a client bundle may inline. */
@@ -42,22 +42,6 @@ const INLINE_SAFE = /^@deepseek-ai\/dsh-(host-apiproxy|session|llm|tools|brand)(
 const REPOSITORY_ROOT = fileURLToPath(new URL('.', import.meta.url))
 const CSS_VIRTUAL_PREFIX = '\0dsh-css:'
 const CSS_VIRTUAL_SUFFIX = '.mjs'
-
-/** The style-injection prologue shared by module css loads. */
-function injectTag(pluginId: string, fileId: string, cssText: string): string {
-  const tagId = `${pluginId}/${basename(fileId)}`
-  return [
-    `const css = ${JSON.stringify(cssText)};`,
-    `const tagId = ${JSON.stringify(tagId)};`,
-    `if (typeof document !== 'undefined' && document.querySelector('style[data-plugin-css=' + JSON.stringify(tagId) + ']') === null) {`,
-    `  const tag = document.createElement('style');`,
-    `  tag.dataset.plugin = ${JSON.stringify(pluginId)};`,
-    `  tag.dataset.pluginCss = tagId;`,
-    `  tag.textContent = css;`,
-    `  document.head.appendChild(tag);`,
-    `}`,
-  ].join('\n')
-}
 
 /** Rebase a physical lib-relative source onto the repository-shaped URL tree. */
 function browserSourcePath(source: string, sourcemapPath: string): string {
@@ -89,8 +73,9 @@ function purityGatePlugin(): BuildPlugin {
   }
 }
 
-/** Compile CSS Modules into class maps + injected <style data-plugin> tags. */
-function makeCssPlugin(pluginId: string): BuildPlugin {
+/** Only styles included in the current chunk are published, including in watch mode. */
+const styles = new Map<string, string>()
+function makeCssPlugin(): BuildPlugin {
   return {
     name: 'dsh-css-inline',
     resolveId(source: string, importer: string | undefined) {
@@ -108,18 +93,17 @@ function makeCssPlugin(pluginId: string): BuildPlugin {
       const fileId = virtualId.slice(CSS_VIRTUAL_PREFIX.length, -CSS_VIRTUAL_SUFFIX.length)
       this.addWatchFile(fileId)
       const source = await readFile(fileId)
+      const path = relative(REPOSITORY_ROOT, fileId).split(sep).join('/')
       const { code, exports: cssExports } = transform({
-        filename: fileId,
+        filename: path,
         code: source,
         cssModules: { pattern: 'firecrawl_[hash]_[local]' },
         minify: true,
       })
       const classMap: Record<string, string> = {}
       for (const [local, exp] of Object.entries(cssExports ?? {})) classMap[local] = exp.name
-      return [
-        injectTag(pluginId, fileId, code.toString()),
-        `export default ${JSON.stringify(classMap)};`,
-      ].join('\n')
+      styles.set(virtualId, `${JSON.stringify(path)}: { text: () => ${JSON.stringify(code.toString())} }`)
+      return `export default ${JSON.stringify(classMap)};`
     },
   }
 }
@@ -160,11 +144,14 @@ export default [
       neverBundle: (id: string) => CLIENT_EXTERNALS.includes(id),
       alwaysBundle: (id: string) => !CLIENT_EXTERNALS.includes(id),
     },
-    plugins: [purityGatePlugin(), makeCssPlugin(PACKAGE_NAME)],
+    plugins: [purityGatePlugin(), makeCssPlugin()],
     outputOptions: {
       entryFileNames: 'client.js',
       sourcemapPathTransform: browserSourcePath,
-      banner: `window.__ModuleLoader__.load({ id: ${JSON.stringify(PACKAGE_NAME)}, factory: (require) => {`,
+      banner(chunk) {
+        const css = chunk.moduleIds.map(id => styles.get(id)).filter(Boolean).join(',')
+        return `window.__ModuleLoader__.load({ id: ${JSON.stringify(PACKAGE_NAME)}, meta: () => ({ stylesheets: {${css}} }), factory: (require) => {`
+      },
       footer: 'return module.exports; } });',
       intro: 'var module = { exports: {} }; var exports = module.exports;',
       codeSplitting: false,

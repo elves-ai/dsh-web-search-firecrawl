@@ -2,7 +2,7 @@
 
 ## 中文
 
-插件 `1.1.0` 起适用本指南。本次适配以本地 `deepseek-harness` 的 `0.2.1-rc.5`（`b830ec950f`）为基准。需要 Cordis `4.0.5`、Schemastery `3.18.5` 和 Node.js `^22.19.0 || >=24.0.0`；不兼容旧 Harness `0.1.x`。
+本指南适用于插件 `1.1.0`，新版请参见[当前说明](../README.zh.md)。本次适配以本地 `deepseek-harness` 的 `0.2.1-rc.5`（`b830ec950f`）为基准。需要 Cordis `4.0.5`、Schemastery `3.18.5` 和 Node.js `^22.19.0 || >=24.0.0`；不兼容旧 Harness `0.1.x`。
 
 - 配置入口移至 **插件 → Firecrawl 插件详情**（`plugins.bundle.config`），不再注册独立设置导航项；表单与开关跟随 Harness 浅色、深色主题，窄详情面板自动改为上下布局。
 - YAML 配置键不变。设置页现在通过 Harness 已认证的 `settings.describe` / `settings.mutate` Remote API 读写 profile 的 `cordis.patch.yml`，不再提供 `/firecrawl/api`。自定义集成须改用标准 Remote API。
@@ -23,7 +23,7 @@ pnpm dsh plugin --profile web add /absolute/path/to/dsh-web-search-firecrawl
 
 ## English
 
-This guide applies to plugin `1.1.0` and later. This adaptation targets the local Harness `0.2.1-rc.5` checkout (`b830ec950f`), Cordis `4.0.5`, Schemastery `3.18.5`, and Node.js `^22.19.0 || >=24.0.0`. Harness `0.1.x` is not supported.
+This guide applies to plugin `1.1.0`; see the [current README](../README.md) for newer releases. This adaptation targets the local Harness `0.2.1-rc.5` checkout (`b830ec950f`), Cordis `4.0.5`, Schemastery `3.18.5`, and Node.js `^22.19.0 || >=24.0.0`. Harness `0.1.x` is not supported.
 
 - Configuration now lives in **Plugins → Firecrawl plugin details** (`plugins.bundle.config`), with no separate Settings navigation entry. The form and shared switch follow both Harness color schemes and stack controls in narrow detail panes.
 - YAML keys are unchanged. Settings now use Harness's authenticated `settings.describe` / `settings.mutate` Remote API and persist to the profile's `cordis.patch.yml`. The standalone `/firecrawl/api` endpoint is no longer available.

@@ -1,12 +1,52 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { Context } from '@deepseek-ai/cordis'
+import { applyEntryPatches, parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
 import WebRuntime from '@deepseek-ai/dsh-web'
 
 const require = createRequire(import.meta.url)
+
+test('bundle patch selects Firecrawl and sends a bounded search over loopback', async t => {
+  const patch = parseEntryYaml(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8'))
+  const { data } = applyEntryPatches([
+    { id: 'web', name: '@deepseek-ai/dsh-web', config: { fetchProvider: 'http' } },
+  ], patch, message => assert.fail(message))
+  const web = data.find(row => row.id === 'web')
+  const row = data.find(row => row.id === 'web-search-firecrawl')
+  assert.deepEqual(web.config, { searchProvider: 'firecrawl', fetchProvider: 'http' })
+  const calls = []
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    calls.push([req.method, req.url, req.headers.authorization, req.headers['user-agent'], JSON.parse(body)])
+    res.end(JSON.stringify({ success: true, data: [
+      { url: 'https://one.test', description: 'abcdef' }, { url: 'https://two.test' },
+    ] }))
+  })
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(Loader)
+  await ctx.plugin(WebRuntime, web.config)
+  const plugin = await import(row.name)
+  ctx.loader.builtins.firecrawl = plugin
+  const id = await ctx.loader.create({ name: 'cordis:firecrawl', config: {
+    apiKey: 'local-test', baseURL: `http://127.0.0.1:${server.address().port}`, maxSnippetChars: 3,
+  } })
+  await ctx.loader.resolve(id).fiber.await()
+  assert.equal(await ctx.web.searchReady('other'), true)
+  assert.equal(ctx.web.listProviders().search[0].title, 'Firecrawl')
+  const result = await ctx.web.search({ query: 'test', maxResults: 1, llmProvider: 'other' })
+  assert.deepEqual(result, { sources: [{ url: 'https://one.test', snippet: 'abc' }], truncated: true })
+  assert.deepEqual(calls, [['POST', '/v1/search', 'Bearer local-test',
+    `dsh-web-search-firecrawl/${require('../package.json').version}`, { query: 'test', limit: 1 }]])
+})
 
 test('published Host entry registers and disposes on the current Harness', async () => {
   const plugin = await import('../lib/index.js')
@@ -29,10 +69,14 @@ test('browser factory loads only current platform modules and uses Remote settin
     window: { __ModuleLoader__: { load: entry => { registration = entry } } },
   })
   assert.equal(registration.id, '@elves-ai/dsh-web-search-firecrawl')
-  const allowed = new Set(['react', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives'])
+  const styles = registration.meta().stylesheets
+  assert.deepEqual(Object.keys(styles), ['src/client/FirecrawlSettingsSection.module.css'])
+  assert.match(Object.values(styles)[0].text({}), /firecrawl_\w+_toggleRow/)
+  const primitives = '@deepseek-ai/dsh-client-ui-primitives/client'
+  const allowed = new Set(['react', 'react/jsx-runtime', primitives])
   const client = registration.factory(specifier => {
     assert.ok(allowed.has(specifier), `unshared browser import: ${specifier}`)
-    return specifier === '@deepseek-ai/dsh-client-ui-primitives' ? { Button: 'button', Input: 'input' } : require(specifier)
+    return specifier === primitives ? { Button: 'button', Input: 'input', Switch: 'button' } : require(specifier)
   })
   assert.deepEqual([...client.inject], ['slots', 'remote', 'remote.settings'])
   let section

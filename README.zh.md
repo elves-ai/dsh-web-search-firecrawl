@@ -10,7 +10,8 @@ API 密钥在 **DSH「插件 → Firecrawl 插件详情」**中配置，不再�
 
 ## 环境要求
 
-- DeepSeek Harness 官方包 `0.2.1-rc.5` 发布线，Cordis `4.0.5`、Schemastery `3.18.5`，Node.js `^22.19.0 || >=24.0.0`。不兼容旧的 `0.1.x` 配置 API；升级说明见[适配指南](docs/upgrading-0.2.md)。请勿在同一 profile 中混装两条 Harness 发布线；可用 `npm ls @deepseek-ai/dsh-web` 检查。
+- 插件 `1.2.0` 面向 DSH `^0.3.0-rc.1`，已用 `0.3.0-rc.1` 至 `rc.4` 的官方包测试。需要 Node.js `^24.22.3 || >=26.13.1`、Cordis `4.2.x` 和宿主提供的 React 19。开发依赖锁定 `rc.4`，同一 profile 不要混装不同版本的 DSH 包。
+- 从 `1.1.0` 升级时先升级 DSH，保留 `web-search-firecrawl` 行和原有配置，无需重新填写密钥。仍使用 DSH `0.2.1-rc.5` 时请留在插件 `1.1.0`，参见[旧版指南](docs/upgrading-0.2.md)。
 - Firecrawl API 密钥。可在 [firecrawl.dev](https://firecrawl.dev) 获取。
 
 ## 安装
@@ -29,7 +30,7 @@ dsh plugin --profile web add @elves-ai/dsh-web-search-firecrawl@latest
 pnpm dsh plugin --profile web add @elves-ai/dsh-web-search-firecrawl@latest
 ```
 
-`dsh plugin` 会在 profile 目录内转发给 pnpm，并自动把 bundle 追加到 profile 的层叠列表。该 bundle patch 插入 `web-search-firecrawl` 插件行，并把 `web` seam 行切换为 `searchProvider: firecrawl`（替换 base bundle 的 `deepseek-official`），并保留 `fetchProvider: http`，避免影响网页抓取。
+`dsh plugin` 会在 profile 目录内转发给 pnpm，并自动追加 bundle。该补丁插入 `web-search-firecrawl` 行，将 `web` 的自动选择改为 `searchProvider: firecrawl`，同时保留基础组合的 `fetchProvider: http`。如需其他抓取服务，请在后续 profile 覆盖中同时指定两项。
 
 安装后**重启 `dsh web`**，然后硬刷新页面（Cmd/Ctrl+Shift+R）加载浏览器半的设置页：
 
@@ -37,9 +38,9 @@ pnpm dsh plugin --profile web add @elves-ai/dsh-web-search-firecrawl@latest
 dsh web
 ```
 
-验证：打开 **插件 → Firecrawl 插件详情** 应能看到配置表单；在会话中让 agent 执行一次网页搜索，请求会走 Firecrawl。密钥缺失时搜索以 `WEB_PROVIDER_CONFIGURED_UNAVAILABLE` 失败。
+验证：打开 **插件 → Firecrawl 插件详情** 配置密钥，再让 agent 搜索。缺少密钥时，`searchReady()` 返回 `false`，DSH 可对该次模型请求隐藏 `web_search`；直接调用会报 `WEB_PROVIDER_CREDENTIAL_MISSING`，不会发送请求或自动改用其他服务。
 
-想保留 DeepSeek 搜索为默认、仅按实例启用 Firecrawl：在你自己的 profile `cordis.patch.yml` 中改写 `web` 行即可——每行最后一次写入生效。base bundle 固定了 `searchProvider: deepseek-official`，因此 `$DSH_WEB_SEARCH_PROVIDER` 只在 `web` 行未设置 `searchProvider` 时生效：用环境变量选择时把 `web` 行改写为仅保留抓取选择的 config（`- id: web` + `config: { fetchProvider: http }`），要固定 DeepSeek 则写 `searchProvider: deepseek-official`。
+若想让 DSH 自行选择，可在「网页搜索与获取」中选择「自动选择」，或在 profile 的 `cordis.patch.yml` 中将 `web` 行改为 `config: { fetchProvider: http }`。只有未设置 `searchProvider` 时，`$DSH_WEB_SEARCH_PROVIDER` 才生效。插件详情开关仅在选中 `firecrawl` 时起作用。
 
 ## 更新插件
 
@@ -71,7 +72,7 @@ dsh plugin --profile web remove @elves-ai/dsh-web-search-firecrawl
 pnpm dsh plugin --profile web remove @elves-ai/dsh-web-search-firecrawl
 ```
 
-`dsh plugin remove` 会在 profile 目录内转发给 pnpm，并自动把包从 `dsh.profile.bundles` 移除。bundle 层移除后，`web` seam 行会恢复为 base bundle 的 `deepseek-official`。卸载后需**重启 `dsh web`**，运行中的进程才会停止加载该插件。
+`dsh plugin remove` 会在 profile 目录内转发给 pnpm，并自动把包从 `dsh.profile.bundles` 移除。移除后若无其他覆盖，搜索恢复为 DSH 的自动选择。若曾在 profile 中显式指定 `firecrawl`，卸载前请先改回自动选择。通过 CLI 卸载后重启 `dsh web`。
 
 该命令只移除包与挂载，不会删除设置页已保存的值；若希望一并删除已保存的 API Key，请先在 **Firecrawl** 页面点击「清除」。如果插件安装在其他 profile 中，请把 `web` 替换为对应的 profile 名。
 
@@ -80,9 +81,9 @@ pnpm dsh plugin --profile web remove @elves-ai/dsh-web-search-firecrawl
 安装本插件后，`web` seam 的 `searchProvider` 会切到 `firecrawl`，因此默认会替换原版网页搜索。打开 **插件 → Firecrawl 插件详情** 后，页面顶部的「**使用 Firecrawl**」开关可以在两者之间实时切换：
 
 - **开（默认）**：使用 Firecrawl `POST /v1/search`。
-- **关**：`firecrawl` provider 会把请求委托给原版 DeepSeek 搜索实现，模型继续走随产品附带的 DeepSeek 搜索路由；DeepSeek 的端点、模型等仍从原版的 `web-search-deepseek` 设置段解析。
+- **关**：`deepseek-official` 和 `deepseek-account` 模型路由使用 `web-search-deepseek` 的 Messages 搜索，按模型 token 计费并写入 `web/deepseek-search-llm-request` 日志。其他路由及未指定路由的请求使用 `web-deepseek-api` 的 Search API，按次计费，遵循其 `searchBilling` 和 `sendOriginalQuestion` 设置（默认可附带用户原始问题）。
 
-DeepSeek 回退沿用官方实现的账号认证、凭据解析和 `web/deepseek-search-llm-request` 会话日志。切换立即生效，无需重启；Firecrawl 的 API Key 和请求参数在关闭时保留，下次打开开关继续使用。
+回退复用 Cordis Loader 加载的对应官方模块、实时配置及 `deepseekAuth` 服务。自定义组合若未挂载相应提供方，回退不可用，不会改走另一条计费线路。开关立即生效；关闭时保留 Firecrawl 的密钥和参数。
 
 ## 配置 API 密钥
 

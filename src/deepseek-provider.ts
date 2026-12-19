@@ -1,67 +1,64 @@
-/** Embedded official DeepSeek search implementation used when Firecrawl is disabled. */
+/** Delegate to the active DSH search plugins without copying their credential policy. */
 import type { Context } from '@deepseek-ai/cordis'
-import { credentialRef } from '@deepseek-ai/dsh-credentials'
-import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
-import type {} from '@deepseek-ai/dsh-settings'
-import type {} from '@deepseek-ai/dsh-agent'
-import type {} from '@deepseek-ai/dsh-deepseek-account'
-import {
-  DeepSeekSearchProvider,
-  DEEPSEEK_DEFAULT_API_VERSION,
-  DEEPSEEK_DEFAULT_BASE_URL,
-  DEEPSEEK_DEFAULT_MAX_TOKENS,
-  DEEPSEEK_DEFAULT_MAX_USES,
-  DEEPSEEK_DEFAULT_MODEL,
-  type Config as DeepSeekConfig,
-  type DeepSeekSearchProviderOptions,
-} from '@deepseek-ai/dsh-web-search-deepseek'
+import type {} from '@deepseek-ai/cordis-plugin-loader'
+import { WebError, type WebSearchProvider } from '@deepseek-ai/dsh-web'
 
-/** Plain values projected by the official provider's volatile Config schema. */
-type DeepSeekSettings = { [K in keyof DeepSeekConfig]?: ReturnType<DeepSeekConfig[K]['get']> }
-
-/** Read the current official provider entry, without redacting its in-process credentials. */
-function readDeepSeekConfig(ctx: Context): DeepSeekSettings {
-  const section = ctx.get('settings')?.describe().find(row => row.ns === 'web-search-deepseek')?.value
-  return section === undefined ? {} : section as DeepSeekSettings
-}
-
-/** Resolve credentials, account routing, and current official provider settings per operation. */
-function resolveDeepSeekOptions(ctx: Context): DeepSeekSearchProviderOptions {
-  const config = readDeepSeekConfig(ctx)
-  const apiKeyEnv = credentialRef(config.apiKeyEnv ?? 'DEEPSEEK_API_KEY')
-  const literalApiKey = config.apiKey !== undefined && config.apiKey.length > 0 ? config.apiKey : undefined
-  return {
-    ...literalApiKey === undefined ? {} : { apiKey: literalApiKey },
-    resolveAccountToken: async (endpoint) => {
-      const provider = ctx.get('agents')?.currentInitiator()?.session.requestContext()?.provider
-      if (provider !== 'deepseek-account') return undefined
-      return ctx.get('deepseekAccount')?.resolveToken(endpoint)
-    },
-    resolveApiKey: async () => {
-      const credentials = ctx.get('credentials')
-      if (credentials !== undefined) return (await credentials.resolve(apiKeyEnv))?.value
-      const ambient = launchEnvironmentOf(ctx).get(apiKeyEnv)
-      return ambient !== undefined && ambient.value.length > 0 ? ambient.value : undefined
-    },
-    apiKeyEnv,
-    baseURL: config.baseURL
-      ?? launchEnvironmentOf(ctx).get('DEEPSEEK_SEARCH_BASE_URL')?.value
-      ?? DEEPSEEK_DEFAULT_BASE_URL,
-    model: config.model ?? DEEPSEEK_DEFAULT_MODEL,
-    apiVersion: config.apiVersion ?? DEEPSEEK_DEFAULT_API_VERSION,
-    maxTokens: config.maxTokens ?? DEEPSEEK_DEFAULT_MAX_TOKENS,
-    maxUses: config.maxUses ?? DEEPSEEK_DEFAULT_MAX_USES,
-    recordRequest: (request) => {
-      ctx.get('agents')?.currentInitiator()?.session.append('web/deepseek-search-llm-request', request)
-    },
-  }
+/** The two official plugins expose synchronous registration-only apply functions. */
+function isSearchPlugin(value: unknown, name: string): value is {
+  apply(ctx: Context, config: object): void
+} {
+  return typeof value === 'object' && value !== null && 'name' in value && value.name === name
+    && 'apply' in value && typeof value.apply === 'function'
 }
 
 /**
- * Create the fallback with the official account authentication and request logging hooks.
- * @param ctx - Plugin context supplying settings, credentials, and the initiating Session.
- * @returns A DeepSeek-backed search provider resolving options for each operation.
+ * WebRuntime lists metadata, not provider objects, and calling ctx.web.search here
+ * would recurse. Capture only the search registration on a child context, using
+ * the loaded module and its live Config (not a second npm copy or a secret dump).
+ * Keep the instance across requests for Search API pacing; a reload replaces the
+ * Config and a disabled row is never used, even if its Config is still reachable.
  */
-export function createDeepSeekSearchProvider(ctx: Context): DeepSeekSearchProvider {
-  return new DeepSeekSearchProvider(() => resolveDeepSeekOptions(ctx))
+export function createDeepSeekSearchProvider(ctx: Context): WebSearchProvider {
+  const providers = new WeakMap<object, WebSearchProvider>()
+  function resolve(route: string | undefined): WebSearchProvider | undefined {
+    const messages = route === 'deepseek-official' || route === 'deepseek-account'
+    const name = messages ? 'web-search-deepseek' : 'web-deepseek-api'
+    const id = messages ? 'deepseek-official' : 'deepseek-search-api'
+    if (!ctx.web.listProviders().search.some(row => row.id === id)) return undefined
+    for (const entry of ctx.get('loader')?.entries() ?? []) {
+      if (entry.options.name !== `@deepseek-ai/dsh-${name}`) continue
+      const { fiber, moduleNamespace } = entry
+      if (!fiber || !isSearchPlugin(moduleNamespace, name)) return undefined
+      const config = fiber.effectiveConfig
+      if (typeof config !== 'object' || config === null) return undefined
+      const cached = providers.get(config)
+      if (cached) return cached
+      let provider: WebSearchProvider | undefined
+      const web = {
+        registerSearchProvider(search) { provider = search; return () => {} },
+        registerFetchProvider() { return () => {} },
+      } satisfies Pick<Context['web'], 'registerSearchProvider' | 'registerFetchProvider'>
+      moduleNamespace.apply(fiber.ctx.extend({ web }), config)
+      if (provider) providers.set(config, provider)
+      return provider
+    }
+    return undefined
+  }
+  return {
+    id: 'deepseek-auto',
+    // The route is only known at ready/search time.
+    available: () => true,
+    async ready(route) {
+      const provider = resolve(route)
+      if (!provider?.available()) return false
+      return await provider.ready?.(route) ?? true
+    },
+    async search(request, signal) {
+      const provider = resolve(request.llmProvider)
+      if (!provider?.available()) {
+        throw new WebError('The DeepSeek search provider for this route is unavailable', 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE')
+      }
+      return provider.search(request, signal)
+    },
+  }
 }
