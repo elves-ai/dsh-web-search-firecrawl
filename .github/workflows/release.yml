@@ -2,90 +2,119 @@ name: Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [master]
+    tags: ['v*']
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build (typecheck + test + bundle)
+    name: Build and test the installable package
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.manifest.outputs.version }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 24
-          registry-url: https://registry.npmjs.org
-          cache: pnpm
+          persist-credentials: false
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Typecheck
-        run: pnpm run typecheck
-
-      - name: Test
-        run: pnpm run test
-
-      - name: Build
-        run: pnpm run build
-
-      - name: Test built entrypoints
-        run: pnpm run test:built
-
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          name: lib
-          path: lib
+          node-version: 24.22.3
+          package-manager-cache: false
+
+      - name: Check package identity and stable version tag
+        id: manifest
+        run: |
+          test "$(node -p 'require("./package.json").name')" = '@elves-ai/dsh-web-search-firecrawl'
+          version=$(node -p 'require("./package.json").version')
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $GITHUB_REF_NAME == "v$version" ]]
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run prepublishOnly
+
+      - name: Pack once and test the installed tarball with host peers
+        run: |
+          mkdir dist
+          file=$(npm pack --silent --ignore-scripts --pack-destination dist)
+          smoke=$(mktemp -d "$PWD/.smoke-XXXXXXXX")
+          npm install --prefix "$smoke" --cache "$smoke/cache" --no-audit --no-fund \
+            --legacy-peer-deps --ignore-scripts --no-save "$PWD/dist/$file"
+          pkg="$smoke/node_modules/@elves-ai/dsh-web-search-firecrawl"
+          mkdir -p "$pkg/tests"
+          cp tests/built.test.mjs "$pkg/tests/"
+          node --test "$pkg/tests/built.test.mjs"
+          (cd dist && sha256sum "$file" > SHA256SUMS)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: dist/
           if-no-files-found: error
 
   publish:
     name: Publish to npm (trusted publishing / OIDC)
+    if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write # OIDC token for npm trusted publishing + provenance
+      id-token: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      # Do NOT set registry-url here: setup-node would write an .npmrc with a
-      # _authToken=${NODE_AUTH_TOKEN} placeholder and export a bogus NODE_AUTH_TOKEN,
-      # which makes npm prefer that token over the OIDC exchange and fail with
-      # 404 on PUT (npm/cli#8730, npm/cli#8976). Default registry is npmjs.org.
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      # No checkout, dependency installation or lifecycle scripts in the OIDC job.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24 # trusted publishing needs Node >= 22.14 / npm >= 11.5.1
+          node-version: 24.22.3
+          package-manager-cache: false
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
 
-      - name: Build
-        run: pnpm run build
-
-      - name: Upgrade npm (trusted publishing requires npm >= 11.5.1)
-        run: npm install -g npm@latest
-
-      - name: Clear npm auth leftovers so OIDC wins
+      - name: Publish the tested tarball with provenance
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          rm -f "$HOME/.npmrc"
-          unset NODE_AUTH_TOKEN
+          sha256sum -c SHA256SUMS
+          npm publish "./elves-ai-dsh-web-search-firecrawl-$VERSION.tgz" --ignore-scripts --provenance --access public
 
-      # npm publish runs prepublishOnly (typecheck + test + build) first.
-      # No NPM_TOKEN needed: npm exchanges the OIDC token with the registry.
-      - name: Publish to npm
-        run: npm publish --provenance --access public
+  github-release:
+    name: Verify npm and publish GitHub Release
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      FILE: elves-ai-dsh-web-search-firecrawl-${{ needs.build.outputs.version }}.tgz
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+
+      - name: Wait for public npm distribution and compare bytes
+        run: |
+          sha256sum -c SHA256SUMS
+          curl --fail --silent --show-error --max-time 30 --retry 16 --retry-all-errors --retry-delay 15 \
+            "https://registry.npmjs.org/@elves-ai/dsh-web-search-firecrawl/-/dsh-web-search-firecrawl-$VERSION.tgz" -o npm.tgz
+          cmp "$FILE" npm.tgz
+
+      - name: Create release and verify both attachments without overwriting existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null; then
+            gh release create "$GITHUB_REF_NAME" "$FILE" SHA256SUMS --verify-tag \
+              --title "$GITHUB_REF_NAME · Firecrawl 搜索插件" --generate-notes \
+              --notes "安装：\`dsh plugin --profile web add @elves-ai/dsh-web-search-firecrawl@$VERSION\`。也可下载下方与 npm 一致的 \`$FILE\`。请勿直接安装 GitHub 源码，源码不含编译入口。"
+          fi
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = false
+          gh release download "$GITHUB_REF_NAME" --pattern "$FILE" --pattern SHA256SUMS --dir verify
+          cmp "$FILE" "verify/$FILE"
+          cmp SHA256SUMS verify/SHA256SUMS

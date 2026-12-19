@@ -16,7 +16,11 @@ The API key is configured in **Plugins → Firecrawl plugin details**, not a sep
 
 ## Install
 
-Choose **one** of the following:
+**Choose npm in the DSH plugin manager** and enter `@elves-ai/dsh-web-search-firecrawl@latest`, not a GitHub repository URL. Alternatively, download `elves-ai-dsh-web-search-firecrawl-<version>.tgz` and `SHA256SUMS` from [Releases](https://github.com/elves-ai/dsh-web-search-firecrawl/releases/latest) and run `sha256sum -c SHA256SUMS` to verify the installer.
+
+If activation fails with `Cannot find module .../lib/index.js`, check the install source. Neither `github:elves-ai/dsh-web-search-firecrawl` nor the GitHub Source code archives include compiled entrypoints. Remove the source bundle in the plugin manager and reinstall from npm; toggling the plugin cannot restore missing files. For local development, build the checkout first as described below.
+
+For CLI installation, choose **one** of the following:
 
 **Option 1 — global `dsh` CLI**
 
@@ -38,7 +42,7 @@ After installing, **restart `dsh web`**, then hard-refresh the page (Cmd/Ctrl+Sh
 dsh web
 ```
 
-Verify: set the key under **Plugins → Firecrawl plugin details** and ask the agent to search. Without a key, `searchReady()` returns `false`, allowing DSH to withhold `web_search` for that model request. Direct calls fail with `WEB_PROVIDER_CREDENTIAL_MISSING` without network traffic or switching providers.
+Verify: set the key under **Plugins → Firecrawl plugin details**, check that the built-in `tool-web` is enabled and the session allows `web_search`, then ask the agent to search. Without a key, `searchReady()` returns `false`, allowing DSH to withhold `web_search` for that model request. Direct calls fail with `WEB_PROVIDER_CREDENTIAL_MISSING` without network traffic or switching providers.
 
 For native selection, choose **Automatic** under Web search and fetch, or restate the `web` row with `config: { fetchProvider: http }` in the profile's `cordis.patch.yml`. `$DSH_WEB_SEARCH_PROVIDER` only applies when `searchProvider` is unset. The plugin switch only acts when `firecrawl` is selected.
 

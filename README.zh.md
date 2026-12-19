@@ -16,7 +16,11 @@ API 密钥在 **DSH「插件 → Firecrawl 插件详情」**中配置，不再�
 
 ## 安装
 
-请从以下两种方式中**二选一**：
+**在 DSH 插件管理器中选择 npm 来源**，填写 `@elves-ai/dsh-web-search-firecrawl@latest`，不要填写 GitHub 仓库地址。也可使用 [Releases](https://github.com/elves-ai/dsh-web-search-firecrawl/releases/latest) 中的 `elves-ai-dsh-web-search-firecrawl-<版本>.tgz`，下载同页的 `SHA256SUMS` 后运行 `sha256sum -c SHA256SUMS` 校验。
+
+如果启用时报 `Cannot find module .../lib/index.js`，请检查安装来源。`github:elves-ai/dsh-web-search-firecrawl` 和 GitHub 自动生成的 Source code 不包含编译入口。请在插件管理器中移除源码版，再从 npm 安装；仅重新启用无法补齐缺失的文件。手动从源码开发请先按下方开发步骤构建。
+
+使用命令行安装时，以下方式**二选一**：
 
 **方式一：全局安装的 `dsh` CLI**
 
@@ -38,7 +42,7 @@ pnpm dsh plugin --profile web add @elves-ai/dsh-web-search-firecrawl@latest
 dsh web
 ```
 
-验证：打开 **插件 → Firecrawl 插件详情** 配置密钥，再让 agent 搜索。缺少密钥时，`searchReady()` 返回 `false`，DSH 可对该次模型请求隐藏 `web_search`；直接调用会报 `WEB_PROVIDER_CREDENTIAL_MISSING`，不会发送请求或自动改用其他服务。
+验证：打开 **插件 → Firecrawl 插件详情** 配置密钥，确认内置的 `tool-web` 已启用、当前会话允许 `web_search`，再让 agent 搜索。缺少密钥时，`searchReady()` 返回 `false`，DSH 可对该次模型请求隐藏 `web_search`；直接调用会报 `WEB_PROVIDER_CREDENTIAL_MISSING`，不会发送请求或自动改用其他服务。
 
 若想让 DSH 自行选择，可在「网页搜索与获取」中选择「自动选择」，或在 profile 的 `cordis.patch.yml` 中将 `web` 行改为 `config: { fetchProvider: http }`。只有未设置 `searchProvider` 时，`$DSH_WEB_SEARCH_PROVIDER` 才生效。插件详情开关仅在选中 `firecrawl` 时起作用。
 
