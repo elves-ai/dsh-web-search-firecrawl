@@ -16,6 +16,7 @@ import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   FIRECRAWL_DEFAULT_BASE_URL,
   FIRECRAWL_DEFAULT_MAX_SNIPPET_CHARS,
+  FIRECRAWL_SEARCH_PATH,
 } from '../settings-shared.ts'
 import {
   FirecrawlSettingsApiError,
@@ -288,7 +289,7 @@ function FirecrawlSettingsForm({ settingsApi }: { settingsApi: FirecrawlSettings
         <div className={css.row}>
           <div className={css.rowText}>
             <label className={css.title} htmlFor="firecrawl-base-url">Base URL</label>
-            <span className={css.desc}>端点基址，搜索时追加 /v1/search。</span>
+            <span className={css.desc}>端点基址，搜索时自动追加 {FIRECRAWL_SEARCH_PATH}。</span>
           </div>
           <div className={css.control}>
             <Input

@@ -4,13 +4,14 @@ English | [中文](README.zh.md)
 
 A [Firecrawl](https://firecrawl.dev)-backed search provider for the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) web capability seam (`ctx.web`): it makes the built-in `web_search` tool run on Firecrawl's search API instead of the shipped DeepSeek route.
 
-The plugin is a Cordis function plugin that registers a `WebSearchProvider` (`id: firecrawl`) into the seam — it does not own `ctx.web` and does not register a model-facing tool (the tool schema stays with `@deepseek-ai/dsh-tool-web`). It calls Firecrawl's `POST /v1/search` endpoint and maps the flat `data[]` into the seam's normalized `WebSearchResult`.
+The plugin is a Cordis function plugin that registers a `WebSearchProvider` (`id: firecrawl`) into the seam — it does not own `ctx.web` and does not register a model-facing tool (the tool schema stays with `@deepseek-ai/dsh-tool-web`). It calls Firecrawl's `POST /v2/search` endpoint and maps web results from `data.web[]` into the seam's normalized `WebSearchResult`.
 
 The API key is configured in **Plugins → Firecrawl plugin details**, not a separate Settings navigation entry. The form follows Harness semantic colors in both light and dark themes; `$FIRECRAWL_API_KEY` remains available as a compatibility fallback.
 
 ## Requirements
 
-- Plugin `1.2.0` targets DSH `^0.3.0-rc.1`, tested with official packages `0.3.0-rc.1` through `rc.4`. Requires Node.js `^24.22.3 || >=26.13.1`, Cordis `4.2.x` and host-provided React 19. Development uses `rc.4`; keep DSH packages aligned within a profile.
+- Plugin `1.2.1` targets DSH `^0.3.0-rc.1`. Requires Node.js `^24.22.3 || >=26.13.1`, Cordis `4.2.x` and host-provided React 19. Development uses `rc.4`; keep DSH packages aligned within a profile.
+- Version `1.2.1` switches to Firecrawl Search v2. Keep your API key and base URL unchanged. Self-hosted servers and proxies must support `POST /v2/search`.
 - Upgrade DSH first. Keep the `web-search-firecrawl` row, settings and key from `1.1.0`. For DSH `0.2.1-rc.5`, stay on plugin `1.1.0` and see the [older guide](docs/upgrading-0.2.md).
 - A Firecrawl API key. Get one at [firecrawl.dev](https://firecrawl.dev).
 
@@ -84,7 +85,7 @@ The command removes the package and its mount, but not settings-page values. If 
 
 Installing the plugin switches the `web` seam's `searchProvider` to `firecrawl`, so Firecrawl replaces the original web search by default. In **Plugins → Firecrawl plugin details**, the **Use Firecrawl** switch at the top selects between the two providers live:
 
-- **On (default)**: Firecrawl `POST /v1/search` is used.
+- **On (default)**: Firecrawl `POST /v2/search` is used.
 - **Off**: the `deepseek-official` and `deepseek-account` model routes use Messages search (`web-search-deepseek`), billed by model tokens and logged as `web/deepseek-search-llm-request`. Other routes and searches outside model requests use the per-search DeepSeek Search API (`web-deepseek-api`), respecting `searchBilling` and `sendOriginalQuestion` (the original user question may be included by default).
 
 The fallback uses the corresponding official module loaded by Cordis Loader, its live settings and `deepseekAuth`. Custom profiles without that provider cannot fall back on that route; no other billing route is tried. Switching is immediate and preserves Firecrawl credentials and request settings.
@@ -111,7 +112,7 @@ dsh --profile web
 |---|---|---|
 | `useFirecrawl` | `true` | Whether to use Firecrawl; `false` switches back to the original DeepSeek web search. |
 | `apiKey` | (blank) → `$FIRECRAWL_API_KEY` | Firecrawl API key. Written as a secret by the settings page and never echoed back. Blank falls back to the env var; with neither present the provider is unavailable. |
-| `baseURL` | `https://api.firecrawl.dev` | Endpoint base; `/v1/search` is appended. An unparseable value makes the provider unavailable. |
+| `baseURL` | `https://api.firecrawl.dev` | Endpoint base; `/v2/search` is appended. An unparseable value makes the provider unavailable. |
 | `limit` | (unset) | Default result count when a request carries no `maxResults`. Unset sends no default. Must be a positive integer. |
 | `maxSnippetChars` | `600` | Upper bound on characters kept from one `description` when mapping `snippet`. Must be a positive integer. |
 
@@ -127,7 +128,7 @@ Every field is edited through Harness's standard authenticated settings Remote A
 
 ## Mapping
 
-Firecrawl returns a flat `data[]` and no generated answer, so `content` is omitted. Each entry maps to a `WebSearchSource`: `url` ← `url`, `title` ← `title`, `snippet` ← `description` trimmed and bounded to `maxSnippetChars` (an entry without a non-blank description keeps its citeable URL-only source). A request's `maxResults` wins over the configured `limit` default and is sent as Firecrawl's `limit` for a cost/latency optimization; the final bound is enforced by the seam. Provider failures (HTTP errors, network failure, unparseable or wrong-shape bodies, a `success: false` envelope) surface as `WebError` `WEB_PROVIDER_ERROR`; an aborted request surfaces as `WEB_ABORTED`. HTTP redirects are rejected before the `Location` target is contacted.
+Firecrawl returns web results in `data.web[]` and no generated answer, so `content` is omitted. Each entry maps to a `WebSearchSource`: `url` ← `url`, `title` ← `title`, `snippet` ← `description` trimmed and bounded to `maxSnippetChars` (an entry without a non-blank description keeps its citeable URL-only source). A request's `maxResults` wins over the configured `limit` default and is sent as Firecrawl's `limit` for a cost/latency optimization; the final bound is enforced by the seam. Provider failures (HTTP errors, network failure, unparseable or wrong-shape bodies, a `success: false` envelope) surface as `WebError` `WEB_PROVIDER_ERROR`; an aborted request surfaces as `WEB_ABORTED`. HTTP redirects are rejected before the `Location` target is contacted.
 
 ## Model Experience
 

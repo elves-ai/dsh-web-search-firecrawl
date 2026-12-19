@@ -32,6 +32,10 @@ function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' }, ...init })
 }
 
+function emptySearchResponse(): Response {
+  return jsonResponse({ success: true, data: { web: [] } })
+}
+
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
@@ -66,14 +70,18 @@ describe('Firecrawl result mapping', () => {
       .toEqual({ url: 'https://a.test', snippet: 'hi' })
   })
 
-  it('maps a response to a result with no content', () => {
-    const result = mapFirecrawlResponse({
-      success: true,
-      data: [
+  it('maps only v2 web results and returns no generated content', () => {
+    const data = {
+      web: [
         { url: 'https://a.test', description: 'one' },
         { url: 'https://b.test' },
         { url: 'https://c.test', title: 'C', description: 'three' },
       ],
+      news: [{ url: 'https://news.test' }],
+    }
+    const result = mapFirecrawlResponse({
+      success: true,
+      data,
     }, 600)
     expect(result).toEqual({
       sources: [
@@ -86,7 +94,7 @@ describe('Firecrawl result mapping', () => {
     expect(result.content).toBeUndefined()
   })
 
-  it('tolerates a missing data array', () => {
+  it('tolerates a missing data field', () => {
     expect(mapFirecrawlResponse({ success: true }, 600).sources).toEqual([])
   })
 
@@ -127,22 +135,23 @@ describe('FirecrawlSearchProvider availability', () => {
 
 describe('FirecrawlSearchProvider request mapping', () => {
   it('sends query, limit and bearer auth', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: [{ url: 'https://a.test' }] }))
+    const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: { web: [{ url: 'https://a.test' }] } }))
     vi.stubGlobal('fetch', fetchMock)
 
     const provider = new FirecrawlSearchProvider({ ...options, limit: 9 })
-    await provider.search({ query: 'hello', maxResults: 5 })
+    const result = await provider.search({ query: 'hello', maxResults: 5 })
 
     expect(fetchMock).toHaveBeenCalledOnce()
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe('https://api.firecrawl.test/v1/search')
+    expect(url).toBe('https://api.firecrawl.test/v2/search')
+    expect(result.sources).toEqual([{ url: 'https://a.test' }])
     expect(init).toMatchObject({ method: 'POST', redirect: 'error' })
     expect((init.headers as Record<string, string>)['authorization']).toBe('Bearer firecrawl-key')
     expect(JSON.parse(init.body as string)).toEqual({ query: 'hello', limit: 5 })
   })
 
   it('falls back to the configured limit when a request omits maxResults', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: [] }))
+    const fetchMock = vi.fn(async () => emptySearchResponse())
     vi.stubGlobal('fetch', fetchMock)
     await new FirecrawlSearchProvider({ ...options, limit: 7 }).search({ query: 'q' })
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
@@ -150,7 +159,7 @@ describe('FirecrawlSearchProvider request mapping', () => {
   })
 
   it('lets a request maxResults win over the configured limit', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: [] }))
+    const fetchMock = vi.fn(async () => emptySearchResponse())
     vi.stubGlobal('fetch', fetchMock)
     await new FirecrawlSearchProvider({ ...options, limit: 7 }).search({ query: 'q', maxResults: 2 })
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
@@ -158,7 +167,7 @@ describe('FirecrawlSearchProvider request mapping', () => {
   })
 
   it('omits limit when neither maxResults nor a configured default is set', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: [] }))
+    const fetchMock = vi.fn(async () => emptySearchResponse())
     vi.stubGlobal('fetch', fetchMock)
     await new FirecrawlSearchProvider(options).search({ query: 'q' })
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
@@ -166,7 +175,7 @@ describe('FirecrawlSearchProvider request mapping', () => {
   })
 
   it('forwards the abort signal', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: [] }))
+    const fetchMock = vi.fn(async () => emptySearchResponse())
     vi.stubGlobal('fetch', fetchMock)
     const controller = new AbortController()
     await new FirecrawlSearchProvider(options).search({ query: 'q' }, controller.signal)
@@ -218,8 +227,12 @@ describe('FirecrawlSearchProvider error handling', () => {
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
   })
 
-  it('maps a well-formed body of the wrong shape to WEB_PROVIDER_ERROR, not a raw TypeError', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ success: true, data: {} }, { status: 200 })))
+  it.each([
+    { data: {} },
+    { data: { web: {} } },
+    { data: [{ url: 'https://legacy.test' }] },
+  ])('reports malformed or legacy search data as WEB_PROVIDER_ERROR: $data', async ({ data }) => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ success: true, data })))
     await expect(new FirecrawlSearchProvider(options).search({ query: 'q' }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
   })
@@ -241,13 +254,13 @@ describe('FirecrawlSearchProvider error handling', () => {
 
 describe('FirecrawlSearchProvider dynamic options', () => {
   it('uses options supplied through setOptions on the next request', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: [] }))
+    const fetchMock = vi.fn(async () => emptySearchResponse())
     vi.stubGlobal('fetch', fetchMock)
     const provider = new FirecrawlSearchProvider(options)
-    provider.setOptions({ apiKey: 'next-key', baseURL: 'https://next.firecrawl.test', limit: 11, maxSnippetChars: 60 })
+    provider.setOptions({ apiKey: 'next-key', baseURL: 'https://next.firecrawl.test/proxy/', limit: 11, maxSnippetChars: 60 })
     await provider.search({ query: 'q' })
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe('https://next.firecrawl.test/v1/search')
+    expect(url).toBe('https://next.firecrawl.test/proxy/v2/search')
     expect((init.headers as Record<string, string>)['authorization']).toBe('Bearer next-key')
     expect(JSON.parse(init.body as string)).toMatchObject({ query: 'q', limit: 11 })
   })
@@ -276,7 +289,7 @@ describe('FirecrawlSearchProvider original-provider fallback', () => {
 
 describe('web-search-firecrawl live configuration', () => {
   it('updates credentials, endpoint and limits without remounting the provider', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: [{ url: 'https://a.test', description: 'abcdef' }] }))
+    const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: { web: [{ url: 'https://a.test', description: 'abcdef' }] } }))
     vi.stubGlobal('fetch', fetchMock)
     const { ctx, fiber, update } = await loadedPlugin({ apiKey: 'first-key' })
     const initial = fiber.effectiveConfig
@@ -284,7 +297,7 @@ describe('web-search-firecrawl live configuration', () => {
     await update({ apiKey: 'next-key', baseURL: 'https://next.test', limit: 4, maxSnippetChars: 3 })
     expect(fiber.effectiveConfig).toBe(initial)
     const result = await ctx.web.search({ query: 'after' })
-    expect(fetchMock.mock.calls[1]).toEqual(['https://next.test/v1/search', expect.objectContaining({
+    expect(fetchMock.mock.calls[1]).toEqual(['https://next.test/v2/search', expect.objectContaining({
       headers: expect.objectContaining({ authorization: 'Bearer next-key' }),
       body: JSON.stringify({ query: 'after', limit: 4 }),
     })])
@@ -297,7 +310,7 @@ describe('web-search-firecrawl live configuration', () => {
     vi.stubEnv('DEEPSEEK_API_KEY', 'deepseek-key')
     const fetchMock = vi.fn(async (url: string | URL | Request) => String(url).includes('deepseek.com')
       ? jsonResponse({ content: [{ type: 'web_search_tool_result', content: [{ type: 'web_search_result', url: 'https://deepseek.test', title: 'DeepSeek' }] }] })
-      : jsonResponse({ success: true, data: [] }))
+      : emptySearchResponse())
     vi.stubGlobal('fetch', fetchMock)
     const { ctx, fiber, update } = await loadedPlugin({ apiKey: 'firecrawl-key' })
     await ctx.plugin(DeepSeekAuth)
@@ -309,7 +322,7 @@ describe('web-search-firecrawl live configuration', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('https://api.deepseek.com/anthropic/v1/messages')
     await update({ apiKey: 'firecrawl-key', useFirecrawl: true })
     await ctx.web.search({ query: 'firecrawl' })
-    expect(fetchMock.mock.calls[1][0]).toBe('https://api.firecrawl.dev/v1/search')
+    expect(fetchMock.mock.calls[1][0]).toBe('https://api.firecrawl.dev/v2/search')
     expect(fiber.effectiveConfig).toBe(initial)
   })
 
@@ -337,7 +350,7 @@ describe('web-search-firecrawl live configuration', () => {
 
 describe('web-search-firecrawl plugin registration', () => {
   it('registers the provider into ctx.web (HMR-safe)', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ success: true, data: [] })))
+    vi.stubGlobal('fetch', vi.fn(async () => emptySearchResponse()))
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { searchProvider: FIRECRAWL_PROVIDER_ID })
     const fiber = await ctx.plugin(firecrawlPlugin, { apiKey: 'firecrawl-key' })
@@ -352,7 +365,7 @@ describe('web-search-firecrawl plugin registration', () => {
   })
 
   it('threads limit and maxSnippetChars config into the request', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: [] }))
+    const fetchMock = vi.fn(async () => emptySearchResponse())
     vi.stubGlobal('fetch', fetchMock)
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { searchProvider: FIRECRAWL_PROVIDER_ID })
@@ -367,14 +380,14 @@ describe('web-search-firecrawl plugin registration', () => {
     const prev = process.env.FIRECRAWL_API_KEY
     process.env.FIRECRAWL_API_KEY = 'env-key'
     try {
-      const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: [] }))
+      const fetchMock = vi.fn(async () => emptySearchResponse())
       vi.stubGlobal('fetch', fetchMock)
       const ctx = new Context()
       await ctx.plugin(WebRuntime, { searchProvider: FIRECRAWL_PROVIDER_ID })
       const fiber = await ctx.plugin(firecrawlPlugin, {})
       await ctx.web.search({ query: 'q' })
       const [url] = fetchMock.mock.calls[0] as unknown as [string]
-      expect(url).toBe('https://api.firecrawl.dev/v1/search')
+      expect(url).toBe('https://api.firecrawl.dev/v2/search')
       await fiber.dispose()
     } finally {
       if (prev === undefined) delete process.env.FIRECRAWL_API_KEY
@@ -386,14 +399,14 @@ describe('web-search-firecrawl plugin registration', () => {
     const prev = process.env.FIRECRAWL_API_KEY
     process.env.FIRECRAWL_API_KEY = 'env-key'
     try {
-      const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: [{ url: 'https://a.test', description: 'x'.repeat(900) }] }))
+      const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: { web: [{ url: 'https://a.test', description: 'x'.repeat(900) }] } }))
       vi.stubGlobal('fetch', fetchMock)
       const ctx = new Context()
       await ctx.plugin(WebRuntime, { searchProvider: FIRECRAWL_PROVIDER_ID })
       firecrawlPlugin.apply(ctx, firecrawlPlugin.Config({}))
       const result = await ctx.web.search({ query: 'q' })
       const [url] = fetchMock.mock.calls[0] as unknown as [string]
-      expect(url).toBe('https://api.firecrawl.dev/v1/search')
+      expect(url).toBe('https://api.firecrawl.dev/v2/search')
       expect(result.sources[0]?.snippet).toBe('x'.repeat(600))
       await ctx.fiber.dispose()
     } finally {

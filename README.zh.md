@@ -4,13 +4,14 @@
 
 由 [Firecrawl](https://firecrawl.dev) 支持的搜索提供方，用于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 web 能力 seam（`ctx.web`）：让内置的 `web_search` 工具走 Firecrawl 搜索 API，而不是随产品附带的 DeepSeek 路由。
 
-本插件是一个 Cordis 函数插件，向 seam 注册 `WebSearchProvider`（`id: firecrawl`）——它不拥有 `ctx.web`，也不注册面向模型的工具（工具 schema 仍属于 `@deepseek-ai/dsh-tool-web`）。它调用 Firecrawl 的 `POST /v1/search` 端点，把扁平 `data[]` 映射为 seam 规范化的 `WebSearchResult`。
+本插件是一个 Cordis 函数插件，向 seam 注册 `WebSearchProvider`（`id: firecrawl`）——它不拥有 `ctx.web`，也不注册面向模型的工具（工具 schema 仍属于 `@deepseek-ai/dsh-tool-web`）。它调用 Firecrawl 的 `POST /v2/search` 端点，把 `data.web[]` 中的网页结果映射为 seam 规范化的 `WebSearchResult`。
 
 API 密钥在 **DSH「插件 → Firecrawl 插件详情」**中配置，不再占用独立的设置导航项；浅色和深色主题均跟随 Harness 的语义色变量。保留 `$FIRECRAWL_API_KEY` 作为兼容性回退。
 
 ## 环境要求
 
-- 插件 `1.2.0` 面向 DSH `^0.3.0-rc.1`，已用 `0.3.0-rc.1` 至 `rc.4` 的官方包测试。需要 Node.js `^24.22.3 || >=26.13.1`、Cordis `4.2.x` 和宿主提供的 React 19。开发依赖锁定 `rc.4`，同一 profile 不要混装不同版本的 DSH 包。
+- 插件 `1.2.1` 面向 DSH `^0.3.0-rc.1`。需要 Node.js `^24.22.3 || >=26.13.1`、Cordis `4.2.x` 和宿主提供的 React 19。开发依赖锁定 `rc.4`，同一 profile 不要混装不同版本的 DSH 包。
+- `1.2.1` 改用 Firecrawl Search v2，原有 API 密钥和基址无需修改。自托管服务或代理需支持 `POST /v2/search`。
 - 从 `1.1.0` 升级时先升级 DSH，保留 `web-search-firecrawl` 行和原有配置，无需重新填写密钥。仍使用 DSH `0.2.1-rc.5` 时请留在插件 `1.1.0`，参见[旧版指南](docs/upgrading-0.2.md)。
 - Firecrawl API 密钥。可在 [firecrawl.dev](https://firecrawl.dev) 获取。
 
@@ -84,7 +85,7 @@ pnpm dsh plugin --profile web remove @elves-ai/dsh-web-search-firecrawl
 
 安装本插件后，`web` seam 的 `searchProvider` 会切到 `firecrawl`，因此默认会替换原版网页搜索。打开 **插件 → Firecrawl 插件详情** 后，页面顶部的「**使用 Firecrawl**」开关可以在两者之间实时切换：
 
-- **开（默认）**：使用 Firecrawl `POST /v1/search`。
+- **开（默认）**：使用 Firecrawl `POST /v2/search`。
 - **关**：`deepseek-official` 和 `deepseek-account` 模型路由使用 `web-search-deepseek` 的 Messages 搜索，按模型 token 计费并写入 `web/deepseek-search-llm-request` 日志。其他路由及未指定路由的请求使用 `web-deepseek-api` 的 Search API，按次计费，遵循其 `searchBilling` 和 `sendOriginalQuestion` 设置（默认可附带用户原始问题）。
 
 回退复用 Cordis Loader 加载的对应官方模块、实时配置及 `deepseekAuth` 服务。自定义组合若未挂载相应提供方，回退不可用，不会改走另一条计费线路。开关立即生效；关闭时保留 Firecrawl 的密钥和参数。
@@ -111,7 +112,7 @@ dsh --profile web
 |---|---|---|
 | `useFirecrawl` | `true` | 是否使用 Firecrawl；`false` 时切换到原版 DeepSeek 网页搜索。 |
 | `apiKey` | （空）→ `$FIRECRAWL_API_KEY` | Firecrawl API 密钥。设置页写入的 secret 不回显；为空时回退环境变量。两者都缺失时提供方不可用。 |
-| `baseURL` | `https://api.firecrawl.dev` | 端点基址；追加 `/v1/search`。无法解析时提供方不可用。 |
+| `baseURL` | `https://api.firecrawl.dev` | 端点基址；追加 `/v2/search`。无法解析时提供方不可用。 |
 | `limit` | （未设置） | 请求不含 `maxResults` 时使用的默认结果数。留空时不发送默认值。必须是正整数。 |
 | `maxSnippetChars` | `600` | 将单个 `description` 映射为 `snippet` 时保留的字符上限。必须是正整数。 |
 
@@ -127,7 +128,7 @@ dsh --profile web
 
 ## 映射
 
-Firecrawl 返回扁平 `data[]`，不返回生成答案，因此省略 `content`。每项条目映射为 `WebSearchSource`：`url` ← `url`、`title` ← `title`、`snippet` ← 修剪并按 `maxSnippetChars` 限长的 `description`（没有非空 description 的条目仍保留可引用的仅 URL 来源）。请求的 `maxResults` 优先于已配置的默认 `limit`，并作为 Firecrawl `limit` 发送，以优化成本和延迟；最终上限由 seam 强制执行。提供方失败（HTTP 错误、网络失败、响应体无法解析或结构不符、`success: false` 信封）以 `WebError` `WEB_PROVIDER_ERROR` 呈现；中止请求以 `WEB_ABORTED` 呈现。HTTP 重定向会在访问 `Location` 指向的目标之前被拒绝。
+Firecrawl 在 `data.web[]` 中返回网页结果，不返回生成答案，因此省略 `content`。每项条目映射为 `WebSearchSource`：`url` ← `url`、`title` ← `title`、`snippet` ← 修剪并按 `maxSnippetChars` 限长的 `description`（没有非空 description 的条目仍保留可引用的仅 URL 来源）。请求的 `maxResults` 优先于已配置的默认 `limit`，并作为 Firecrawl `limit` 发送，以优化成本和延迟；最终上限由 seam 强制执行。提供方失败（HTTP 错误、网络失败、响应体无法解析或结构不符、`success: false` 信封）以 `WebError` `WEB_PROVIDER_ERROR` 呈现；中止请求以 `WEB_ABORTED` 呈现。HTTP 重定向会在访问 `Location` 指向的目标之前被拒绝。
 
 ## 模型体验
 

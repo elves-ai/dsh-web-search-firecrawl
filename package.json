@@ -1,6 +1,6 @@
 {
   "name": "@elves-ai/dsh-web-search-firecrawl",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Firecrawl-backed search provider for the DeepSeek Harness web capability seam (ctx.web)",
   "keywords": [
     "dsh",

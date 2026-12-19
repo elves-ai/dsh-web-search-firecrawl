@@ -24,9 +24,9 @@ test('bundle patch selects Firecrawl and sends a bounded search over loopback', 
     let body = ''
     for await (const chunk of req) body += chunk
     calls.push([req.method, req.url, req.headers.authorization, req.headers['user-agent'], JSON.parse(body)])
-    res.end(JSON.stringify({ success: true, data: [
+    res.end(JSON.stringify({ success: true, data: { web: [
       { url: 'https://one.test', description: 'abcdef' }, { url: 'https://two.test' },
-    ] }))
+    ] } }))
   })
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
@@ -44,7 +44,7 @@ test('bundle patch selects Firecrawl and sends a bounded search over loopback', 
   assert.equal(ctx.web.listProviders().search[0].title, 'Firecrawl')
   const result = await ctx.web.search({ query: 'test', maxResults: 1, llmProvider: 'other' })
   assert.deepEqual(result, { sources: [{ url: 'https://one.test', snippet: 'abc' }], truncated: true })
-  assert.deepEqual(calls, [['POST', '/v1/search', 'Bearer local-test',
+  assert.deepEqual(calls, [['POST', '/v2/search', 'Bearer local-test',
     `dsh-web-search-firecrawl/${require('../package.json').version}`, { query: 'test', limit: 1 }]])
 })
 

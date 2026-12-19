@@ -1,6 +1,6 @@
 /**
  * `FirecrawlSearchProvider`: a `WebSearchProvider` backed by the Firecrawl search API
- * (`POST /v1/search`). It maps `title` to `title` and the `description` excerpt (bounded by
+ * (`POST /v2/search`). It maps `title` to `title` and the `description` excerpt (bounded by
  * `maxSnippetChars`) to `snippet`, keeps citeable URL-only entries when no description is
  * present, and omits `content` because Firecrawl returns no generated answer.
  * @module @elves-ai/dsh-web-search-firecrawl/provider
@@ -16,6 +16,7 @@ import type {
 import {
   FIRECRAWL_DEFAULT_BASE_URL,
   FIRECRAWL_DEFAULT_MAX_SNIPPET_CHARS,
+  FIRECRAWL_SEARCH_PATH,
 } from './settings-shared.ts'
 import type { FirecrawlError, FirecrawlSearchDataItem, FirecrawlSearchResponse } from './types.ts'
 
@@ -28,13 +29,13 @@ export {
 export const FIRECRAWL_PROVIDER_ID = 'firecrawl'
 
 /** Attribution header sent on every request. Bump with the package version. */
-const USER_AGENT = 'dsh-web-search-firecrawl/1.2.0'
+const USER_AGENT = 'dsh-web-search-firecrawl/1.2.1'
 
 /** Resolved provider options (the plugin's `apply` supplies env-var and constant defaults). */
 export interface FirecrawlSearchProviderOptions {
   /** Firecrawl API key. A blank key makes the provider not ready. */
   apiKey: string
-  /** Endpoint base; `/v1/search` is appended. */
+  /** Endpoint base without the versioned search path. */
   baseURL: string
   /** Default result count when a request carries no `maxResults`. */
   limit?: number
@@ -60,12 +61,12 @@ export function truncateTo(text: string, max: number): string {
 }
 
 /**
- * Map one Firecrawl `data[]` entry to a normalized source. `description` is trimmed,
+ * Map one Firecrawl `data.web[]` entry to a normalized source. `description` is trimmed,
  * blank-checked, and bounded by `maxSnippetChars`; an entry without a non-blank description
  * still maps to a citeable URL-only source (the seam supports sources without snippets, as
  * Perplexity citations may be URL-only).
  *
- * @param item - one entry of Firecrawl's `data[]`.
+ * @param item - one entry of Firecrawl's `data.web[]`.
  * @param maxSnippetChars - bound on the mapped snippet length.
  * @returns the normalized source.
  */
@@ -81,7 +82,7 @@ export function mapFirecrawlResult(item: FirecrawlSearchDataItem, maxSnippetChar
 /**
  * Map a Firecrawl response envelope to a normalized search result.
  *
- * @param response - the parsed `POST /v1/search` response body.
+ * @param response - the parsed `POST /v2/search` response body.
  * @param maxSnippetChars - bound on one mapped snippet length.
  * @returns the normalized result.
  * @throws {@link WebError} `WEB_PROVIDER_ERROR` when the envelope reports failure.
@@ -94,8 +95,12 @@ export function mapFirecrawlResponse(response: FirecrawlSearchResponse, maxSnipp
       'WEB_PROVIDER_ERROR',
     )
   }
-  const sources = (response.data ?? [])
-    .map(item => mapFirecrawlResult(item, maxSnippetChars))
+  // Web is the default v2 source. Don't mistake a legacy or malformed payload for zero hits.
+  const web = response.data == null ? [] : response.data.web
+  if (!Array.isArray(web)) {
+    throw new WebError('Firecrawl search expected a data.web array', 'WEB_PROVIDER_ERROR')
+  }
+  const sources = web.map(item => mapFirecrawlResult(item, maxSnippetChars))
   // Firecrawl returns no generated answer, so `content` is omitted. The web service owns the
   // final `maxResults` truncation, so this provider reports `truncated: false`.
   return { sources, truncated: false }
@@ -162,7 +167,8 @@ export class FirecrawlSearchProvider implements WebSearchProvider {
     const limit = request.maxResults ?? options.limit
     let response: Response
     try {
-      response = await fetch(`${options.baseURL}/v1/search`, {
+      const baseURL = options.baseURL.replace(/\/+$/, '')
+      response = await fetch(`${baseURL}${FIRECRAWL_SEARCH_PATH}`, {
         method: 'POST',
         redirect: 'error',
         headers: {

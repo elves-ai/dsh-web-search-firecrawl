@@ -9,8 +9,9 @@ export const FIRECRAWL_SETTINGS_FIELDS = ['useFirecrawl', 'apiKey', 'baseURL', '
 /** One editable Firecrawl settings field. */
 export type FirecrawlSettingsField = typeof FIRECRAWL_SETTINGS_FIELDS[number]
 
-/** Default Firecrawl API base; `/v1/search` is the operation. */
+/** Default Firecrawl API base, without the versioned operation path. */
 export const FIRECRAWL_DEFAULT_BASE_URL = 'https://api.firecrawl.dev'
+export const FIRECRAWL_SEARCH_PATH = '/v2/search'
 
 /** Default bound on one mapped `snippet`. */
 export const FIRECRAWL_DEFAULT_MAX_SNIPPET_CHARS = 600
@@ -32,7 +33,7 @@ export interface FirecrawlSettings {
    * only learns whether a value is set. Empty falls back to `$FIRECRAWL_API_KEY`.
    */
   apiKey?: string
-  /** Endpoint base; `/v1/search` is appended. Defaults to the public API. */
+  /** Endpoint base; the provider appends FIRECRAWL_SEARCH_PATH. */
   baseURL?: string
   /** Default result count when a request carries no `maxResults`. Omitted = none. */
   limit?: number
